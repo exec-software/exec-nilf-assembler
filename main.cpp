@@ -48,6 +48,7 @@ struct command_line {
   bool unmanaged = false;
   bool freestanding = false;
   bool no_red_zone = false;
+  std::string export_name;
   std::string code_model;
   std::string emit_llvm;
   std::string target;
@@ -57,7 +58,8 @@ struct command_line {
 void print_usage(std::ostream &stream) {
   stream
       << "Usage: nilassembler [-o <output.o>] [--unmanaged] [--freestanding]"
-         " [--no-red-zone] [--code-model <model>] [--emit-llvm <ir.ll>]"
+         " [--no-red-zone] [--export <qualified_name>] [--code-model <model>]"
+         " [--emit-llvm <ir.ll>]"
          " [--embed-context] [--target <triple>] <input.nil>\n"
       << "       nilassembler (--hvb-check | --hvb-dump) <input.hvb>\n"
       << "       nilassembler --hvb-roundtrip <input.hvb> -o <output.hvb>\n"
@@ -71,6 +73,8 @@ void print_usage(std::ostream &stream) {
       << "  -o, --output <path>  Write the object or round-trip output to <path>\n"
       << "  --unmanaged          Use manual native memory management\n"
       << "  --freestanding       Emit the entry as __ny_entry() with no C main wrapper\n"
+      << "  --export <name>      Emit one qualified x86_64 ELF leaf from textual NIL\n"
+      << "                       Requires --freestanding --unmanaged --no-red-zone\n"
       << "  --no-red-zone        Mark generated definitions noredzone\n"
       << "  --code-model <model> Code model to generate for: small or large.\n"
       << "                       The default keeps the target's own. A target\n"
@@ -136,6 +140,15 @@ bool parse_command_line(int argc, char **argv, command_line &result,
       }
       unmanaged_seen = true;
       result.unmanaged = true;
+      continue;
+    }
+    if (options && argument == "--export") {
+      if (!result.export_name.empty() || ++index >= argc ||
+          !argv[index][0] || argv[index][0] == '-') {
+        error = "--export requires exactly one qualified NIL function name";
+        return false;
+      }
+      result.export_name = argv[index];
       continue;
     }
     if (options && argument == "--freestanding") {
@@ -239,7 +252,7 @@ bool parse_command_line(int argc, char **argv, command_line &result,
     if (!result.input.empty() || output_seen || unmanaged_seen ||
         freestanding_seen || no_red_zone_seen || code_model_seen ||
         emit_llvm_seen || embed_context_seen || result.mode != operation::assemble ||
-        (result.help && result.version)) {
+        !result.export_name.empty() || (result.help && result.version)) {
       error = "--help and --version must be used without input or output paths";
       return false;
     }
@@ -252,7 +265,7 @@ bool parse_command_line(int argc, char **argv, command_line &result,
     }
     if (unmanaged_seen || freestanding_seen || no_red_zone_seen ||
         code_model_seen || emit_llvm_seen || embed_context_seen ||
-        !result.target.empty()) {
+        !result.target.empty() || !result.export_name.empty()) {
       error = "native object options cannot be used with Hivemind operations";
       return false;
     }
@@ -262,6 +275,13 @@ bool parse_command_line(int argc, char **argv, command_line &result,
       return false;
     }
     return true;
+  }
+  if (!result.export_name.empty() &&
+      (!result.freestanding || !result.unmanaged || !result.no_red_zone ||
+       result.embed_context)) {
+    error = "--export requires --freestanding --unmanaged --no-red-zone "
+            "and excludes --embed-context";
+    return false;
   }
   if (result.input.empty()) {
     error = "missing executable NIL input";
@@ -456,7 +476,7 @@ void validate_binary_v1_metadata_boundary(const ny::nil_module &module) {
 }
 
 std::unique_ptr<ny::nil_module>
-load_executable_nil(const std::filesystem::path &input) {
+load_executable_nil(const std::filesystem::path &input, bool text_only) {
   const auto read =
       ny::detail::read_regular_file_bounded(input.string(), maximum_nil_bytes);
   if (!read.ok)
@@ -466,6 +486,8 @@ load_executable_nil(const std::filesystem::path &input) {
 
   const bool binary = read.bytes.size() >= 4U &&
                       std::memcmp(read.bytes.data(), "NIL\0", 4) == 0;
+  if (text_only && binary)
+    throw std::runtime_error("--export requires textual NIL");
   if (!binary && std::find(read.bytes.begin(), read.bytes.end(), '\0') !=
                      read.bytes.end()) {
     throw std::runtime_error(
@@ -596,9 +618,17 @@ int run_assembler(const command_line &arguments) {
     return 2;
   }
 
+  if (!arguments.export_name.empty() && !arguments.emit_llvm.empty() &&
+      (same_path(arguments.emit_llvm, arguments.input) ||
+       same_path(arguments.emit_llvm, arguments.output) ||
+       std::filesystem::weakly_canonical(std::filesystem::absolute(arguments.emit_llvm)) ==
+           std::filesystem::weakly_canonical(std::filesystem::absolute(arguments.output)))) {
+    std::cerr << "nilassembler: --export needs distinct input, IR and object paths\n";
+    return 2;
+  }
   std::unique_ptr<ny::nil_module> module;
   try {
-    module = load_executable_nil(arguments.input);
+    module = load_executable_nil(arguments.input, !arguments.export_name.empty());
   } catch (const std::exception &error) {
     std::cerr << "nilassembler: " << error.what() << '\n';
     return 1;
@@ -615,6 +645,7 @@ int run_assembler(const command_line &arguments) {
   native.setMemoryMode(arguments.unmanaged ? ny::MemoryMode::UNSAFE_MANUAL
                                            : ny::MemoryMode::SAFE_GC);
   native.setFreestandingEntry(arguments.freestanding);
+  native.setFreestandingExport(arguments.export_name);
   native.setDisableRedZone(arguments.no_red_zone);
   if (arguments.code_model == "small") {
     native.setCodeModel(ny::NativeCodegen::CodeModel::Small);
