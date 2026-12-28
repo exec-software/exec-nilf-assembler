@@ -5,7 +5,7 @@ Assemble NIL input and emit native objects through the framework toolchain.
 Object generation uses the parent’s compiler core. Enable LLVM to exercise native output, and check the resulting objects with the matching linker.
 
 Use [`--export`](docs/design/NIL-0236-freestanding-export.md) to emit one
-callable x86-64 ELF function from standalone textual NIL. The function
+callable x86-64 function from standalone textual NIL. The function
 must return `i64` and accept at most six `i64` or `ptr<i32>` arguments.
 Compile a function named `result` in module `reply` with the matching SDK.
 
@@ -14,6 +14,11 @@ nilcompiler --unmanaged --no-stdlib --no-bundle -o reply.nil reply.ny
 nilassembler --unmanaged --freestanding --no-red-zone --code-model large \
   --export reply__result -o reply.o reply.nil
 ```
+
+For a [macOS Mach-O object](docs/design/NIL-0237-darwin-freestanding-export.md),
+add `--target x86_64-apple-macos11` to the assembler command. Keep the
+qualified NIL name `reply__result` in the argument. The external symbol
+is `_reply__result` in Mach-O and `reply__result` in ELF.
 
 ## Component references
 

@@ -73,7 +73,7 @@ void print_usage(std::ostream &stream) {
       << "  -o, --output <path>  Write the object or round-trip output to <path>\n"
       << "  --unmanaged          Use manual native memory management\n"
       << "  --freestanding       Emit the entry as __ny_entry() with no C main wrapper\n"
-      << "  --export <name>      Emit one qualified x86_64 ELF leaf from textual NIL\n"
+      << "  --export <name>      Emit an x86_64 ELF or macOS Mach-O leaf from textual NIL\n"
       << "                       Requires --freestanding --unmanaged --no-red-zone\n"
       << "  --no-red-zone        Mark generated definitions noredzone\n"
       << "  --code-model <model> Code model to generate for: small or large.\n"
