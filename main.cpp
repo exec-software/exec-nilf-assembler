@@ -48,6 +48,7 @@ struct command_line {
   bool unmanaged = false;
   bool freestanding = false;
   bool no_red_zone = false;
+  bool general_regs_only = false;
   std::string export_name;
   std::string code_model;
   std::string emit_llvm;
@@ -58,7 +59,7 @@ struct command_line {
 void print_usage(std::ostream &stream) {
   stream
       << "Usage: nilassembler [-o <output.o>] [--unmanaged] [--freestanding]"
-         " [--no-red-zone] [--export <qualified_name>] [--code-model <model>]"
+         " [--no-red-zone] [--general-regs-only] [--export <qualified_name>] [--code-model <model>]"
          " [--emit-llvm <ir.ll>]"
          " [--embed-context] [--target <triple>] <input.nil>\n"
       << "       nilassembler (--hvb-check | --hvb-dump) <input.hvb>\n"
@@ -76,6 +77,8 @@ void print_usage(std::ostream &stream) {
       << "  --export <name>      Emit an x86_64 ELF or macOS Mach-O leaf from textual NIL\n"
       << "                       Requires --freestanding --unmanaged --no-red-zone\n"
       << "  --no-red-zone        Mark generated definitions noredzone\n"
+      << "  --general-regs-only  Restrict x86_64 ELF code to general-purpose registers\n"
+      << "                       Requires --freestanding --unmanaged --no-red-zone\n"
       << "  --code-model <model> Code model to generate for: small or large.\n"
       << "                       The default keeps the target's own. A target\n"
       << "                       placing this object above 4 GiB needs large.\n"
@@ -169,6 +172,14 @@ bool parse_command_line(int argc, char **argv, command_line &result,
       result.no_red_zone = true;
       continue;
     }
+    if (options && argument == "--general-regs-only") {
+      if (result.general_regs_only) {
+        error = "--general-regs-only was provided more than once";
+        return false;
+      }
+      result.general_regs_only = true;
+      continue;
+    }
     if (options && argument == "--code-model") {
       if (code_model_seen) {
         error = "the code-model option was provided more than once";
@@ -250,7 +261,7 @@ bool parse_command_line(int argc, char **argv, command_line &result,
 
   if (result.help || result.version) {
     if (!result.input.empty() || output_seen || unmanaged_seen ||
-        freestanding_seen || no_red_zone_seen || code_model_seen ||
+        freestanding_seen || no_red_zone_seen || result.general_regs_only || code_model_seen ||
         emit_llvm_seen || embed_context_seen || result.mode != operation::assemble ||
         !result.export_name.empty() || (result.help && result.version)) {
       error = "--help and --version must be used without input or output paths";
@@ -263,7 +274,7 @@ bool parse_command_line(int argc, char **argv, command_line &result,
       error = "missing Hivemind input";
       return false;
     }
-    if (unmanaged_seen || freestanding_seen || no_red_zone_seen ||
+    if (unmanaged_seen || freestanding_seen || no_red_zone_seen || result.general_regs_only ||
         code_model_seen || emit_llvm_seen || embed_context_seen ||
         !result.target.empty() || !result.export_name.empty()) {
       error = "native object options cannot be used with Hivemind operations";
@@ -275,6 +286,12 @@ bool parse_command_line(int argc, char **argv, command_line &result,
       return false;
     }
     return true;
+  }
+  if (result.general_regs_only &&
+      (!result.freestanding || !result.unmanaged || !result.no_red_zone)) {
+    error = "--general-regs-only requires --freestanding --unmanaged --no-red-zone "
+            "on an x86_64 ELF target";
+    return false;
   }
   if (!result.export_name.empty() &&
       (!result.freestanding || !result.unmanaged || !result.no_red_zone ||
@@ -618,12 +635,13 @@ int run_assembler(const command_line &arguments) {
     return 2;
   }
 
-  if (!arguments.export_name.empty() && !arguments.emit_llvm.empty() &&
+  if ((!arguments.export_name.empty() || arguments.general_regs_only) && !arguments.emit_llvm.empty() &&
       (same_path(arguments.emit_llvm, arguments.input) ||
        same_path(arguments.emit_llvm, arguments.output) ||
        std::filesystem::weakly_canonical(std::filesystem::absolute(arguments.emit_llvm)) ==
            std::filesystem::weakly_canonical(std::filesystem::absolute(arguments.output)))) {
-    std::cerr << "nilassembler: --export needs distinct input, IR and object paths\n";
+    std::cerr << "nilassembler: " << (arguments.export_name.empty() ? "--general-regs-only" : "--export")
+              << " needs distinct input, IR and object paths\n";
     return 2;
   }
   std::unique_ptr<ny::nil_module> module;
@@ -647,6 +665,7 @@ int run_assembler(const command_line &arguments) {
   native.setFreestandingEntry(arguments.freestanding);
   native.setFreestandingExport(arguments.export_name);
   native.setDisableRedZone(arguments.no_red_zone);
+  native.setGeneralRegsOnly(arguments.general_regs_only);
   if (arguments.code_model == "small") {
     native.setCodeModel(ny::NativeCodegen::CodeModel::Small);
   } else if (arguments.code_model == "large") {

@@ -20,6 +20,23 @@ add `--target x86_64-apple-macos11` to the assembler command. Keep the
 qualified NIL name `reply__result` in the argument. The external symbol
 is `_reply__result` in Mach-O and `reply__result` in ELF.
 
+## Freestanding x86-64 ELF
+
+If the host has not yet enabled floating-point or vector registers, use
+[`--general-regs-only`](docs/design/NIL-0315-general-regs-only.md) when
+assembling integer code. For the function above, run the following.
+
+```sh
+nilassembler --target x86_64-unknown-none-elf --freestanding --unmanaged \
+  --no-red-zone --general-regs-only --code-model large \
+  --export reply__result -o reply.o reply.nil
+```
+
+Omit `--export` for an ordinary freestanding entry. The register option
+requires `--freestanding --unmanaged --no-red-zone` and an x86-64 ELF target.
+Choose the code model independently for your load addresses. Check separately
+compiled startup code and runtime objects against the same host requirements.
+
 ## Component references
 
 - [Engineering notes](notebook/README.md)
